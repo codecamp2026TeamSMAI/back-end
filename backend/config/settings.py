@@ -125,6 +125,9 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    "DEFAULT_THROTTLE_RATES": {
+        "lock_open": "30/minute",
+    },
 }
 
 HOLD_MINUTES = int(os.getenv("HOLD_MINUTES", "15"))
