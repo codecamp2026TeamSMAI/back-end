@@ -8,8 +8,9 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from access.models import AccessCode
+from access.services import generate_code
 from accounts.models import User
-from bookings.models import Reservation
+from bookings.models import Payment, Reservation
 from facilities.models import ClosedDate, Facility, SchoolBlock
 
 WARSAW_TIMEZONE = ZoneInfo("Europe/Warsaw")
@@ -40,6 +41,18 @@ class ClosedDateConflictError(ReservationConflictError):
 
 
 class SlotTakenError(ReservationConflictError):
+    pass
+
+
+class ReservationPermissionError(ReservationError):
+    pass
+
+
+class ReservationNotPendingError(ReservationConflictError):
+    pass
+
+
+class ReservationExpiredError(ReservationConflictError):
     pass
 
 
@@ -115,6 +128,46 @@ def create_hold(
         raise
 
     return reservation
+
+
+def pay_reservation(reservation: Reservation, user: User) -> Payment:
+    expired = False
+    payment: Payment | None = None
+
+    with transaction.atomic():
+        locked_reservation = Reservation.objects.select_for_update().get(
+            pk=reservation.pk
+        )
+        now = timezone.now()
+        if locked_reservation.user_id != user.pk:
+            raise ReservationPermissionError(
+                "You cannot pay for another user's reservation."
+            )
+        if locked_reservation.status != Reservation.Status.PENDING:
+            raise ReservationNotPendingError("Only pending reservations can be paid.")
+        if (
+            locked_reservation.expires_at is not None
+            and locked_reservation.expires_at < now
+        ):
+            locked_reservation.status = Reservation.Status.EXPIRED
+            locked_reservation.save(update_fields=["status"])
+            expired = True
+        else:
+            payment = Payment.objects.create(
+                reservation=locked_reservation,
+                status=Payment.Status.SUCCEEDED,
+                amount=locked_reservation.price,
+            )
+            locked_reservation.status = Reservation.Status.PAID
+            locked_reservation.expires_at = None
+            locked_reservation.save(update_fields=["status", "expires_at"])
+            generate_code(locked_reservation)
+
+    if expired:
+        raise ReservationExpiredError("The reservation hold has expired.")
+    if payment is None:
+        raise RuntimeError("Payment was not created.")
+    return payment
 
 
 def expire_stale_holds() -> int:
