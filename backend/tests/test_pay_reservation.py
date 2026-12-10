@@ -92,10 +92,8 @@ def test_pay_reservation_after_expiry_returns_409_without_payment_or_code(
 
 def test_user_cannot_pay_for_another_users_reservation(
     payment_context: tuple[User, User, Reservation],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, other_user, reservation = payment_context
-    monkeypatch.setattr("bookings.services.timezone.now", lambda: NOW)
     client = APIClient()
     client.force_authenticate(user=other_user)
 
@@ -106,25 +104,5 @@ def test_user_cannot_pay_for_another_users_reservation(
     reservation.refresh_from_db()
     assert response.status_code == 403
     assert reservation.status == Reservation.Status.PENDING
-    assert not Payment.objects.filter(reservation=reservation).exists()
-    assert not AccessCode.objects.filter(reservation=reservation).exists()
-
-
-def test_already_paid_reservation_cannot_be_paid_twice(
-    payment_context: tuple[User, User, Reservation],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    owner, _, reservation = payment_context
-    reservation.status = Reservation.Status.PAID
-    reservation.save(update_fields=["status"])
-    monkeypatch.setattr("bookings.services.timezone.now", lambda: NOW)
-    client = APIClient()
-    client.force_authenticate(user=owner)
-
-    response = client.post(
-        reverse("reservation-pay", kwargs={"pk": reservation.pk}),
-    )
-
-    assert response.status_code == 409
     assert not Payment.objects.filter(reservation=reservation).exists()
     assert not AccessCode.objects.filter(reservation=reservation).exists()

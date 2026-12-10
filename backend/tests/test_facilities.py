@@ -1,4 +1,6 @@
-from datetime import date, time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
 import pytest
@@ -14,6 +16,8 @@ from facilities.models import (
     SchoolBlock,
     SchoolRestriction,
 )
+
+CURRENT_STATUS_NOW = datetime(2027, 2, 1, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
@@ -31,6 +35,15 @@ def facility(db: None) -> Facility:
         lng=Decimal("21.012200"),
         price_per_hour=Decimal("80.00"),
     )
+
+
+@pytest.fixture
+def fixed_current_status_time(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    monkeypatch.setattr(
+        "facilities.services.django_timezone.now",
+        lambda: CURRENT_STATUS_NOW,
+    )
+    return CURRENT_STATUS_NOW
 
 
 @pytest.mark.parametrize(
@@ -54,6 +67,7 @@ def test_facility_endpoints_require_authentication(
 
 def test_facility_list_returns_coordinates_and_school(
     facility: Facility,
+    fixed_current_status_time: datetime,
 ) -> None:
     client = APIClient()
     client.force_authenticate(user=User(username="resident"))
@@ -76,12 +90,14 @@ def test_facility_list_returns_coordinates_and_school(
             "lng": "21.012200",
             "price_per_hour": "80.00",
             "is_active": True,
+            "status": "free",
         }
     ]
 
 
 def test_facility_detail_returns_facility(
     facility: Facility,
+    fixed_current_status_time: datetime,
 ) -> None:
     client = APIClient()
     client.force_authenticate(user=User(username="resident"))
@@ -92,6 +108,31 @@ def test_facility_detail_returns_facility(
     assert response.json()["id"] == facility.id
     assert response.json()["lat"] == "52.229700"
     assert response.json()["lng"] == "21.012200"
+    assert response.json()["status"] == "free"
+
+
+def test_facility_list_uses_constant_queries_for_statuses(
+    facility: Facility,
+    fixed_current_status_time: datetime,
+    django_assert_num_queries: Callable[[int], AbstractContextManager[None]],
+) -> None:
+    Facility.objects.create(
+        school=facility.school,
+        name="Second Facility",
+        type=Facility.FacilityType.GYM,
+        address="3 Main Street",
+        lat=Decimal("52.229700"),
+        lng=Decimal("21.012200"),
+        price_per_hour=Decimal("80.00"),
+    )
+    client = APIClient()
+    client.force_authenticate(user=User(username="resident"))
+
+    with django_assert_num_queries(4):
+        response = client.get(reverse("facility-list"))
+
+    assert response.status_code == 200
+    assert len(response.json()) == 2
 
 
 def test_facility_detail_returns_404_for_missing_facility(db: None) -> None:

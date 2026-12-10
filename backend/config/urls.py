@@ -15,6 +15,7 @@ class HealthView(APIView):
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("", include("access.urls")),
     path("", include("bookings.urls")),
     path("", include("accounts.urls")),
     path("", include("facilities.urls")),

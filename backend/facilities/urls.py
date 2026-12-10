@@ -1,10 +1,107 @@
 from django.urls import path
 
-from facilities.views import FacilityDetailView, FacilityListView
+from facilities.operator_views import (
+    OperatorAccessEventsView,
+    OperatorAlertsView,
+    OperatorFacilityDetailView,
+    OperatorReservationsView,
+    ResolveOperatorAlertView,
+)
+from facilities.views import (
+    FacilityAvailabilityView,
+    FacilityDetailView,
+    FacilityListView,
+    SchoolBlockDetailView,
+    SchoolBlocksView,
+    SchoolClosedDateDetailView,
+    SchoolClosedDatesView,
+    SchoolRestrictionsView,
+)
 
 urlpatterns = [
+    path(
+        "api/operator/reservations",
+        OperatorReservationsView.as_view(),
+        name="operator-reservations",
+    ),
+    path(
+        "api/operator/access-events",
+        OperatorAccessEventsView.as_view(),
+        name="operator-access-events",
+    ),
+    path(
+        "api/operator/alerts",
+        OperatorAlertsView.as_view(),
+        name="operator-alerts",
+    ),
+    path(
+        "api/operator/alerts/<int:pk>/resolve",
+        ResolveOperatorAlertView.as_view(),
+        name="operator-alert-resolve",
+    ),
+    path(
+        "api/operator/facilities/<int:pk>",
+        OperatorFacilityDetailView.as_view(),
+        name="operator-facility-detail",
+    ),
+    path("api/school/blocks", SchoolBlocksView.as_view(), name="school-blocks"),
+    path(
+        "api/school/blocks/",
+        SchoolBlocksView.as_view(),
+        name="school-blocks-slash",
+    ),
+    path(
+        "api/school/blocks/<int:pk>",
+        SchoolBlockDetailView.as_view(),
+        name="school-block-detail",
+    ),
+    path(
+        "api/school/blocks/<int:pk>/",
+        SchoolBlockDetailView.as_view(),
+        name="school-block-detail-slash",
+    ),
+    path(
+        "api/school/closed-dates",
+        SchoolClosedDatesView.as_view(),
+        name="school-closed-dates",
+    ),
+    path(
+        "api/school/closed-dates/",
+        SchoolClosedDatesView.as_view(),
+        name="school-closed-dates-slash",
+    ),
+    path(
+        "api/school/closed-dates/<int:pk>",
+        SchoolClosedDateDetailView.as_view(),
+        name="school-closed-date-detail",
+    ),
+    path(
+        "api/school/closed-dates/<int:pk>/",
+        SchoolClosedDateDetailView.as_view(),
+        name="school-closed-date-detail-slash",
+    ),
+    path(
+        "api/school/restrictions",
+        SchoolRestrictionsView.as_view(),
+        name="school-restrictions",
+    ),
+    path(
+        "api/school/restrictions/",
+        SchoolRestrictionsView.as_view(),
+        name="school-restrictions-slash",
+    ),
     path("api/facilities", FacilityListView.as_view(), name="facility-list"),
     path("api/facilities/", FacilityListView.as_view(), name="facility-list-slash"),
+    path(
+        "api/facilities/<int:pk>/availability",
+        FacilityAvailabilityView.as_view(),
+        name="facility-availability",
+    ),
+    path(
+        "api/facilities/<int:pk>/availability/",
+        FacilityAvailabilityView.as_view(),
+        name="facility-availability-slash",
+    ),
     path(
         "api/facilities/<int:pk>",
         FacilityDetailView.as_view(),

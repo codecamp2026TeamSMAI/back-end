@@ -5,16 +5,23 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from rest_framework.test import APIClient
 
 from accounts.models import User
 from bookings.models import Reservation
 from facilities.models import ClosedDate, Facility, School, SchoolBlock
-from facilities.services import AvailabilitySlot, get_availability
+from facilities.services import (
+    AvailabilitySlot,
+    get_availability,
+    get_current_status,
+)
 
 WARSAW = ZoneInfo("Europe/Warsaw")
 UTC = timezone.utc
 TARGET_DATE = date(2027, 2, 1)
 FIXED_NOW = datetime(2027, 2, 1, 0, 0, tzinfo=UTC)
+FIXED_STATUS_NOW = datetime(2027, 2, 1, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -43,6 +50,15 @@ def reservation_user(db: None) -> User:
 def fixed_now(monkeypatch: pytest.MonkeyPatch) -> datetime:
     monkeypatch.setattr("facilities.services.django_timezone.now", lambda: FIXED_NOW)
     return FIXED_NOW
+
+
+@pytest.fixture
+def fixed_status_now(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    monkeypatch.setattr(
+        "facilities.services.django_timezone.now",
+        lambda: FIXED_STATUS_NOW,
+    )
+    return FIXED_STATUS_NOW
 
 
 def _slot_at_local_hour(
@@ -217,3 +233,85 @@ def test_dst_sunday_slots_use_warsaw_daylight_time(
     assert slots[0]["end"] == datetime(2027, 3, 28, 6, tzinfo=UTC)
     assert slots[-1]["start"] == datetime(2027, 3, 28, 19, tzinfo=UTC)
     assert slots[-1]["end"] == datetime(2027, 3, 28, 20, tzinfo=UTC)
+
+
+def test_availability_endpoint_returns_slots_for_valid_date(
+    facility: Facility,
+) -> None:
+    client = APIClient()
+    client.force_authenticate(user=User(username="resident"))
+
+    response = client.get(
+        reverse("facility-availability", kwargs={"pk": facility.pk}),
+        {"date": TARGET_DATE.isoformat()},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 15
+
+
+def test_availability_endpoint_rejects_invalid_date(
+    facility: Facility,
+) -> None:
+    client = APIClient()
+    client.force_authenticate(user=User(username="resident"))
+
+    response = client.get(
+        reverse("facility-availability", kwargs={"pk": facility.pk}),
+        {"date": "2027-02-30"},
+    )
+
+    assert response.status_code == 400
+
+
+def test_current_status_is_free_when_no_block_applies(
+    facility: Facility,
+    fixed_status_now: datetime,
+) -> None:
+    assert get_current_status(facility) == "free"
+
+
+def test_current_status_is_closed_on_closed_date(
+    facility: Facility,
+    fixed_status_now: datetime,
+) -> None:
+    ClosedDate.objects.create(
+        facility=facility,
+        date=FIXED_STATUS_NOW.astimezone(WARSAW).date(),
+        reason="School event",
+        source=ClosedDate.Source.SCHOOL,
+    )
+
+    assert get_current_status(facility) == "closed"
+
+
+def test_current_status_is_school_during_school_block(
+    facility: Facility,
+    fixed_status_now: datetime,
+) -> None:
+    local_now = FIXED_STATUS_NOW.astimezone(WARSAW)
+    SchoolBlock.objects.create(
+        facility=facility,
+        weekday=local_now.weekday(),
+        start_time=local_now.time().replace(tzinfo=None),
+        end_time=(local_now + timedelta(hours=1)).time().replace(tzinfo=None),
+    )
+
+    assert get_current_status(facility) == "school"
+
+
+def test_current_status_is_booked_during_paid_reservation(
+    facility: Facility,
+    reservation_user: User,
+    fixed_status_now: datetime,
+) -> None:
+    Reservation.objects.create(
+        user=reservation_user,
+        facility=facility,
+        start=FIXED_STATUS_NOW - timedelta(minutes=30),
+        end=FIXED_STATUS_NOW + timedelta(minutes=30),
+        status=Reservation.Status.PAID,
+        price=Decimal("80.00"),
+    )
+
+    assert get_current_status(facility) == "booked"
