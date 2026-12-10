@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from bookings.models import Reservation
+from bookings.models import Payment, Reservation
 from facilities.models import Facility
 
 
@@ -26,4 +26,11 @@ class ReservationSerializer(serializers.ModelSerializer):
             "price",
             "created_at",
         )
+        read_only_fields = fields
+
+
+class PaymentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Payment
+        fields = ("id", "reservation", "status", "provider", "amount", "created_at")
         read_only_fields = fields
