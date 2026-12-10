@@ -7,7 +7,10 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR.parent / ".env")
 
-SECRET_KEY = os.getenv("SECRET_KEY", "unsafe-local-development-key")
+SECRET_KEY = os.getenv(
+    "SECRET_KEY",
+    "unsafe-local-development-key-not-for-production",
+)
 DEBUG = os.getenv("DEBUG", "false").lower() in {"1", "true", "yes", "on"}
 ALLOWED_HOSTS = [
     host.strip()
@@ -117,7 +120,7 @@ CORS_ALLOWED_ORIGINS = [
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.SessionAuthentication",
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
