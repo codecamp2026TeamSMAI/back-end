@@ -1,13 +1,20 @@
 from django.contrib import admin
-from django.http import JsonResponse
 from django.urls import path
+from rest_framework.permissions import AllowAny
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 
-def health(request):
-    return JsonResponse({"status": "ok"})
+class HealthView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request: Request) -> Response:
+        return Response({"status": "ok"})
 
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("api/health/", health),
+    path("api/health", HealthView.as_view(), name="health"),
+    path("api/health/", HealthView.as_view()),
 ]

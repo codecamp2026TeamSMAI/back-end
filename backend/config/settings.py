@@ -1,16 +1,17 @@
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR.parent / ".env")
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "unsafe-local-development-key")
-DEBUG = os.getenv("DJANGO_DEBUG", "true").lower() == "true"
+SECRET_KEY = os.getenv("SECRET_KEY", "unsafe-local-development-key")
+DEBUG = os.getenv("DEBUG", "false").lower() in {"1", "true", "yes", "on"}
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+    for host in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
     if host.strip()
 ]
 
@@ -24,6 +25,10 @@ INSTALLED_APPS = [
     "django.contrib.postgres",
     "rest_framework",
     "corsheaders",
+    "accounts",
+    "facilities",
+    "bookings",
+    "access",
 ]
 
 MIDDLEWARE = [
@@ -57,14 +62,27 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
+database_url = urlparse(
+    os.getenv(
+        "DATABASE_URL",
+        "postgresql://backend:backend@localhost:5432/sport_po_dzwonku",
+    )
+)
+if database_url.scheme not in {"postgres", "postgresql"}:
+    raise ValueError("DATABASE_URL must use the postgres or postgresql scheme")
+
+database_options = {
+    key: values[-1] for key, values in parse_qs(database_url.query).items()
+}
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.getenv("POSTGRES_DB", "sport_po_dzwonku"),
-        "USER": os.getenv("POSTGRES_USER", "backend"),
-        "PASSWORD": os.getenv("POSTGRES_PASSWORD", "backend"),
-        "HOST": os.getenv("POSTGRES_HOST", "localhost"),
-        "PORT": os.getenv("POSTGRES_PORT", "5432"),
+        "NAME": unquote(database_url.path.lstrip("/")),
+        "USER": unquote(database_url.username or ""),
+        "PASSWORD": unquote(database_url.password or ""),
+        "HOST": database_url.hostname or "",
+        "PORT": database_url.port or "",
+        "OPTIONS": database_options,
     }
 }
 
@@ -106,3 +124,4 @@ REST_FRAMEWORK = {
 }
 
 HOLD_MINUTES = int(os.getenv("HOLD_MINUTES", "15"))
+CODE_GRACE_MINUTES = int(os.getenv("CODE_GRACE_MINUTES", "10"))
