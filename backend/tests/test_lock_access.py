@@ -5,7 +5,7 @@ import pytest
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from access.models import AccessCode, AccessEvent
+from access.models import AccessCode, AccessEvent, Alert
 from access.services import attempt_open
 from accounts.models import User
 from bookings.models import Reservation
@@ -87,6 +87,11 @@ def assert_attempt_logged(
     assert event.result == expected_result
     assert event.reason == expected_reason
     assert event.ip == CLIENT_IP
+
+
+def submit_unknown_attempts(facility: Facility, count: int) -> None:
+    for index in range(count):
+        attempt_open(facility, f"MISSING{index}", CLIENT_IP)
 
 
 def test_attempt_open_grants_access_and_logs_success(
@@ -207,3 +212,49 @@ def test_lock_open_throttles_after_thirty_requests(
     assert all(response.status_code == 200 for response in responses[:30])
     assert responses[30].status_code == 429
     assert AccessEvent.objects.count() == 30
+
+
+def test_four_unknown_attempts_do_not_create_alert(
+    access_context: tuple[Facility, Facility, Reservation],
+) -> None:
+    facility, _, _ = access_context
+
+    submit_unknown_attempts(facility, 4)
+
+    assert (
+        AccessEvent.objects.filter(
+            facility=facility,
+            reason=AccessEvent.Reason.UNKNOWN_CODE,
+        ).count()
+        == 4
+    )
+    assert not Alert.objects.filter(facility=facility).exists()
+
+
+def test_fifth_unknown_attempt_creates_alert(
+    access_context: tuple[Facility, Facility, Reservation],
+) -> None:
+    facility, _, _ = access_context
+
+    submit_unknown_attempts(facility, 5)
+
+    alert = Alert.objects.get(facility=facility)
+    assert alert.type == Alert.Type.WRONG_ATTEMPTS
+    assert alert.resolved is False
+
+
+def test_sixth_unknown_attempt_does_not_duplicate_alert(
+    access_context: tuple[Facility, Facility, Reservation],
+) -> None:
+    facility, _, _ = access_context
+
+    submit_unknown_attempts(facility, 6)
+
+    assert (
+        Alert.objects.filter(
+            facility=facility,
+            type=Alert.Type.WRONG_ATTEMPTS,
+            resolved=False,
+        ).count()
+        == 1
+    )

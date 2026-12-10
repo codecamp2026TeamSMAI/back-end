@@ -6,13 +6,15 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from access.models import AccessCode, AccessEvent
+from access.models import AccessCode, AccessEvent, Alert
 from bookings.models import Reservation
 from facilities.models import Facility
 
 CODE_LENGTH = 8
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_CODE_ATTEMPTS = 10
+ALERT_THRESHOLD = 5
+ALERT_WINDOW_MINUTES = 10
 
 AccessResult = Literal["granted", "denied"]
 AccessReason = Literal[
@@ -88,11 +90,35 @@ def attempt_open(
             reason = "ok"
 
     result: AccessResult = "granted" if reason == "ok" else "denied"
-    AccessEvent.objects.create(
-        facility=facility,
-        code_entered=normalized_code,
-        result=result,
-        reason=reason,
-        ip=ip,
-    )
+    with transaction.atomic():
+        locked_facility = Facility.objects.select_for_update().get(pk=facility.pk)
+        event = AccessEvent.objects.create(
+            facility=locked_facility,
+            code_entered=normalized_code,
+            result=result,
+            reason=reason,
+            ip=ip,
+        )
+        if result == AccessEvent.Result.DENIED and reason == "unknown_code":
+            window_start = event.timestamp - timedelta(minutes=ALERT_WINDOW_MINUTES)
+            denied_count = AccessEvent.objects.filter(
+                facility=locked_facility,
+                result=AccessEvent.Result.DENIED,
+                timestamp__gte=window_start,
+                timestamp__lte=event.timestamp,
+            ).count()
+            unresolved_alert_exists = Alert.objects.filter(
+                facility=locked_facility,
+                type=Alert.Type.WRONG_ATTEMPTS,
+                resolved=False,
+            ).exists()
+            if denied_count >= ALERT_THRESHOLD and not unresolved_alert_exists:
+                Alert.objects.create(
+                    facility=locked_facility,
+                    type=Alert.Type.WRONG_ATTEMPTS,
+                    message=(
+                        f"{denied_count} denied access attempts in the last "
+                        f"{ALERT_WINDOW_MINUTES} minutes."
+                    ),
+                )
     return result, reason

@@ -46,3 +46,18 @@ class AccessEvent(models.Model):
     reason = models.CharField(max_length=32, choices=Reason.choices)
     timestamp = models.DateTimeField(auto_now_add=True)
     ip = models.GenericIPAddressField(null=True, blank=True)
+
+
+class Alert(models.Model):
+    class Type(models.TextChoices):
+        WRONG_ATTEMPTS = "wrong_attempts", "Wrong attempts"
+
+    facility = models.ForeignKey(
+        "facilities.Facility",
+        on_delete=models.CASCADE,
+        related_name="alerts",
+    )
+    type = models.CharField(max_length=32, choices=Type.choices)
+    message = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved = models.BooleanField(default=False)

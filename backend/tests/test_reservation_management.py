@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.urls import reverse
@@ -12,6 +13,7 @@ from bookings.models import Reservation
 from facilities.models import Facility, School
 
 START = datetime(2027, 2, 1, 10, 0, tzinfo=timezone.utc)
+WARSAW = ZoneInfo("Europe/Warsaw")
 
 
 @pytest.fixture
@@ -142,8 +144,8 @@ def test_ticket_returns_code_and_facility_for_owner_of_paid_reservation(
     assert response.status_code == 200
     assert response.json() == {
         "code": access_code.code,
-        "valid_from": access_code.valid_from.isoformat().replace("+00:00", "Z"),
-        "valid_until": access_code.valid_until.isoformat().replace("+00:00", "Z"),
+        "valid_from": access_code.valid_from.astimezone(WARSAW).isoformat(),
+        "valid_until": access_code.valid_until.astimezone(WARSAW).isoformat(),
         "facility_name": facility.name,
         "qr_payload": access_code.code,
     }
