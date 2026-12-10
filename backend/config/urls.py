@@ -1,5 +1,5 @@
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -15,6 +15,7 @@ class HealthView(APIView):
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("", include("facilities.urls")),
     path("api/health", HealthView.as_view(), name="health"),
     path("api/health/", HealthView.as_view()),
 ]
