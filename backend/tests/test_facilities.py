@@ -1,11 +1,19 @@
+from datetime import date, time
 from decimal import Decimal
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.urls import reverse
 from rest_framework.test import APIClient
 
 from accounts.models import User
-from facilities.models import Facility, School
+from facilities.models import (
+    ClosedDate,
+    Facility,
+    School,
+    SchoolBlock,
+    SchoolRestriction,
+)
 
 
 @pytest.fixture
@@ -93,3 +101,85 @@ def test_facility_detail_returns_404_for_missing_facility(db: None) -> None:
     response = client.get(reverse("facility-detail", kwargs={"pk": 999}))
 
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("start_time", "end_time"),
+    [(time(10), time(9)), (time(10), time(10))],
+)
+def test_school_block_requires_end_time_after_start_time(
+    facility: Facility,
+    start_time: time,
+    end_time: time,
+) -> None:
+    block = SchoolBlock(
+        facility=facility,
+        weekday=SchoolBlock.Weekday.MONDAY,
+        start_time=start_time,
+        end_time=end_time,
+    )
+
+    with pytest.raises(ValidationError) as error:
+        block.full_clean()
+
+    assert "end_time" in error.value.message_dict
+
+
+def test_school_block_accepts_valid_time_range(facility: Facility) -> None:
+    block = SchoolBlock(
+        facility=facility,
+        weekday=SchoolBlock.Weekday.MONDAY,
+        start_time=time(9),
+        end_time=time(10),
+    )
+
+    block.full_clean()
+
+
+@pytest.mark.parametrize("weekday", [-1, 7])
+def test_school_block_rejects_weekdays_outside_0_to_6(
+    facility: Facility,
+    weekday: int,
+) -> None:
+    block = SchoolBlock(
+        facility=facility,
+        weekday=weekday,
+        start_time=time(9),
+        end_time=time(10),
+    )
+
+    with pytest.raises(ValidationError) as error:
+        block.full_clean()
+
+    assert "weekday" in error.value.message_dict
+
+
+def test_school_restriction_requires_unique_facility_and_key(
+    facility: Facility,
+) -> None:
+    SchoolRestriction.objects.create(
+        facility=facility,
+        key="age_limit",
+        value="18",
+    )
+    duplicate = SchoolRestriction(
+        facility=facility,
+        key="age_limit",
+        value="16",
+    )
+
+    with pytest.raises(ValidationError) as error:
+        duplicate.full_clean()
+
+    assert error.value.message_dict
+
+
+def test_closed_date_accepts_supported_source(facility: Facility) -> None:
+    closed_date = ClosedDate(
+        facility=facility,
+        date=date(2026, 1, 1),
+        reason="Holiday",
+        source=ClosedDate.Source.SCHOOL,
+    )
+
+    closed_date.full_clean()
