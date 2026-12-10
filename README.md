@@ -1,41 +1,160 @@
 # Sport po dzwonku - Backend
 
-Backend scaffold for the MOSiR school-facility booking prototype. This repository
-currently initializes Django, DRF, PostgreSQL configuration, CORS, and a health
-check. Domain features have not been implemented yet.
+Django REST Framework API for school and MOSiR facility reservations in Lublin.
+The backend uses PostgreSQL, JWT authentication, UTC storage, and
+`Europe/Warsaw` for local schedules and display.
 
-## Prerequisites
+## Run locally in 5 steps
 
-- Python 3.13
-- Docker with Compose
+From the repository root in PowerShell:
 
-## Run locally
+1. Copy the example environment, then edit `.env` and replace the local
+   placeholder `SECRET_KEY`:
 
-```bash
-cp .env.example .env
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -r backend\requirements.txt
-docker compose up -d postgres
-python backend\manage.py migrate
-python backend\manage.py runserver
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+2. Create and activate a Python 3.12 virtual environment:
+
+   ```powershell
+   py -3.12 -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
+
+3. Install backend dependencies:
+
+   ```powershell
+   python -m pip install -r backend\requirements.txt
+   ```
+
+4. Start PostgreSQL and apply migrations:
+
+   ```powershell
+   docker compose up -d postgres
+   python backend\manage.py migrate
+   ```
+
+5. Seed the demo data and run Django:
+
+   ```powershell
+   python backend\manage.py seed
+   python backend\manage.py runserver
+   ```
+
+The API is available at `http://127.0.0.1:8000`; health check:
+`GET /api/health/`. Run tests with `python -m pytest tests` from `backend`.
+
+## Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SECRET_KEY` | Local-only placeholder | Django signing key. Set a unique secret in every deployed environment. |
+| `DEBUG` | `false` | Enables Django debug mode; keep `false` in deployment. |
+| `DATABASE_URL` | Local PostgreSQL URL | PostgreSQL connection URL. Use the provider's internal URL in Render. |
+| `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated hostnames accepted by Django. Include the deployed hostname. |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated frontend origins. |
+| `HOLD_MINUTES` | `15` | Duration of a pending reservation hold. |
+| `CODE_GRACE_MINUTES` | `10` | Minutes before reservation start when its access code becomes valid. |
+| `SEED_ON_START` | `0` | Set to `1` to run the demo seed command during container startup. Demo data resets demo passwords; do not enable for production data. |
+| `PORT` | `8000` | HTTP port used by Gunicorn; Render supplies this automatically. |
+| `WEB_CONCURRENCY` | `2` | Number of Gunicorn worker processes. |
+| `POSTGRES_DB` | `sport_po_dzwonku` | Local Compose database name. |
+| `POSTGRES_USER` | `backend` | Local Compose database user. |
+| `POSTGRES_PASSWORD` | `backend` | Local Compose password; change outside local development. |
+| `POSTGRES_PORT` | `5432` | Local Compose host port. |
+
+Never use the example `SECRET_KEY` or local PostgreSQL password in deployment.
+
+## Demo seed and test accounts
+
+`python backend\manage.py seed` is safe to rerun. It creates three schools,
+five facilities, weekday school blocks, demo users, and sample reservations.
+The command prints the login credentials and access codes at the end. The
+live-demo reservation is moved to start about two minutes after each run.
+
+All seeded users have password `demo1234`:
+
+| Role | Username |
+| --- | --- |
+| MOSiR admin | `mosir_admin` |
+| School admins | `school_admin_1`, `school_admin_2`, `school_admin_3` |
+| Residents | `resident_1`, `resident_2`, `resident_3`, `resident_4` |
+
+These are demo-only credentials; do not expose seeded accounts in production.
+
+## API endpoints
+
+Authenticated endpoints use JWT access tokens from `POST /api/auth/login`.
+
+| Area | Method and path |
+| --- | --- |
+| Authentication | `POST /api/auth/login`, `POST /api/auth/refresh` |
+| Health | `GET /api/health/` |
+| Facilities | `GET /api/facilities`, `GET /api/facilities/{id}` |
+| Availability | `GET /api/facilities/{id}/availability?date=YYYY-MM-DD` |
+| Reservations | `POST /api/reservations`, `GET /api/reservations/mine` |
+| Reservation payment and ticket | `POST /api/reservations/{id}/pay`, `GET /api/reservations/{id}/ticket` |
+| Reservation cancellation | `DELETE /api/reservations/{id}` |
+| Lock simulation | `POST /api/locks/{facility_id}/open` |
+| School blocks | `GET/POST /api/school/blocks`, `PUT/DELETE /api/school/blocks/{id}` |
+| School closures | `GET/POST /api/school/closed-dates`, `DELETE /api/school/closed-dates/{id}` |
+| School restrictions | `GET/PUT /api/school/restrictions` |
+| Operator reservations | `GET /api/operator/reservations?facility={id}&status=paid&date=YYYY-MM-DD&page=1` |
+| Operator access events | `GET /api/operator/access-events?facility={id}&result=denied&page=1` |
+| Operator alerts | `GET /api/operator/alerts`, `POST /api/operator/alerts/{id}/resolve` |
+| Operator facility settings | `PATCH /api/operator/facilities/{id}` |
+
+School-management endpoints require a school admin and are scoped to that
+admin's school. Operator endpoints require a MOSiR admin. Reservation and access
+event lists are paginated; lock opening is limited to 30 requests per minute
+per IP.
+
+## Deployment
+
+The production image is built from `backend/Dockerfile` with the backend
+directory as its build context:
+
+```powershell
+docker build -f backend/Dockerfile -t sport-po-dzwonku-backend backend
 ```
 
-Health check: `http://127.0.0.1:8000/api/health/`
+For Render, create a Docker web service with `backend` as the root directory.
+Set `DATABASE_URL`, `SECRET_KEY`, `ALLOWED_HOSTS`, and
+`CORS_ALLOWED_ORIGINS` in the service environment. The startup script runs
+migrations, optionally runs `seed` when `SEED_ON_START=1`, collects static
+files, and starts Gunicorn. Keep `SEED_ON_START=0` for production.
 
-Admin: `http://127.0.0.1:8000/admin/`
+Run hold expiration continuously in a separate Render Background Worker using
+the same repository and environment:
 
-## Architecture
+```text
+Build command: pip install -r requirements.txt
+Start command: python manage.py expire_holds --loop 30
+Root directory: backend
+```
 
-- `backend/config/`: Django project settings and root routing
-- `backend/manage.py`: Django command entry point
-- PostgreSQL: `django.contrib.postgres` enabled for future range constraints
-- Django timezone: UTC storage with `Europe/Warsaw` display timezone
+The worker needs the same `DATABASE_URL`. This command expires stale pending
+holds and revokes their access codes every 30 seconds.
 
-The 15-minute hold is exposed as `HOLD_MINUTES`.
+## Design decisions
 
-## Not implemented
+- PostgreSQL's `btree_gist` exclusion constraint prevents overlapping pending
+  and paid reservations for the same facility, even under concurrent requests.
+- Reservation holds expire after `HOLD_MINUTES`; payment locks the reservation
+  and checks the expiry atomically. The background worker marks stale holds
+  expired and revokes associated codes.
+- Payment is currently mocked as succeeded. Successful payment generates a
+  random eight-character access code; it is valid from the configured grace
+  period until the reservation end.
+- Lock attempts are audited. Five denied attempts in ten minutes create an
+  unresolved alert; the lock endpoint is throttled per IP.
+- Date/time values are stored in UTC. Facility schedules and API display use
+  `Europe/Warsaw`.
 
-Authentication endpoints, domain models, calendar collision rules, payments,
-access codes, lock simulation, school/operator panels, seed data, and tests are
-intentionally left for the handoff.
+## Skipped
+
+There is no real payment provider, physical lock/device integration, frontend,
+or email/SMS notification service. Render resources and secrets must be
+configured in the deployment dashboard; this repository provides the Docker
+image and worker command, not a provisioned production environment.
