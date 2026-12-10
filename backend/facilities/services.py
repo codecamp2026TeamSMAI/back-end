@@ -4,11 +4,17 @@ from datetime import timezone as datetime_timezone
 from typing import Literal, TypedDict
 from zoneinfo import ZoneInfo
 
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Q, QuerySet
 from django.utils import timezone as django_timezone
 
 from bookings.models import Reservation
-from facilities.models import ClosedDate, Facility, SchoolBlock
+from facilities.models import (
+    ClosedDate,
+    Facility,
+    SchoolBlock,
+    SchoolRestriction,
+)
 
 LOCAL_TIMEZONE = ZoneInfo("Europe/Warsaw")
 UTC = datetime_timezone.utc
@@ -24,6 +30,119 @@ class AvailabilitySlot(TypedDict):
     start: datetime
     end: datetime
     state: AvailabilityState
+
+
+class RestrictionInput(TypedDict):
+    key: str
+    value: str
+
+
+class SchoolBlockValidationError(Exception):
+    pass
+
+
+def get_school_blocks(school_id: int | None) -> QuerySet[SchoolBlock]:
+    return (
+        SchoolBlock.objects.filter(facility__school_id=school_id)
+        .select_related("facility")
+        .order_by("id")
+    )
+
+
+def save_school_block(
+    block: SchoolBlock | None,
+    facility: Facility,
+    weekday: int,
+    start_time: time,
+    end_time: time,
+) -> SchoolBlock:
+    if end_time <= start_time:
+        raise SchoolBlockValidationError("End time must be later than start time.")
+
+    with transaction.atomic():
+        if block is None:
+            block = SchoolBlock(facility=facility)
+        block.facility = facility
+        block.weekday = weekday
+        block.start_time = start_time
+        block.end_time = end_time
+        block.save()
+    return block
+
+
+def delete_school_block(block: SchoolBlock) -> None:
+    with transaction.atomic():
+        block.delete()
+
+
+def get_school_closed_dates(school_id: int | None) -> QuerySet[ClosedDate]:
+    return (
+        ClosedDate.objects.filter(
+            facility__school_id=school_id,
+            source=ClosedDate.Source.SCHOOL,
+        )
+        .select_related("facility")
+        .order_by("id")
+    )
+
+
+def create_school_closed_date(
+    facility: Facility,
+    date: Date,
+    reason: str,
+) -> ClosedDate:
+    with transaction.atomic():
+        return ClosedDate.objects.create(
+            facility=facility,
+            date=date,
+            reason=reason,
+            source=ClosedDate.Source.SCHOOL,
+        )
+
+
+def delete_school_closed_date(closed_date: ClosedDate) -> None:
+    with transaction.atomic():
+        closed_date.delete()
+
+
+def get_school_restrictions(school_id: int | None) -> QuerySet[SchoolRestriction]:
+    return (
+        SchoolRestriction.objects.filter(facility__school_id=school_id)
+        .select_related("facility")
+        .order_by("facility_id", "key")
+    )
+
+
+def bulk_upsert_school_restrictions(
+    facility: Facility,
+    restrictions: list[RestrictionInput],
+) -> list[SchoolRestriction]:
+    with transaction.atomic():
+        locked_facility = Facility.objects.select_for_update().get(pk=facility.pk)
+        SchoolRestriction.objects.bulk_create(
+            [
+                SchoolRestriction(
+                    facility=locked_facility,
+                    key=restriction["key"],
+                    value=restriction["value"],
+                )
+                for restriction in restrictions
+            ],
+            update_conflicts=True,
+            unique_fields=("facility", "key"),
+            update_fields=("value",),
+        )
+        if not restrictions:
+            return []
+        keys = [restriction["key"] for restriction in restrictions]
+        return list(
+            SchoolRestriction.objects.filter(
+                facility=locked_facility,
+                key__in=keys,
+            )
+            .select_related("facility")
+            .order_by("key")
+        )
 
 
 def get_current_status(facility: Facility) -> CurrentFacilityStatus:
