@@ -11,12 +11,16 @@ from bookings.serializers import (
     HoldRequestSerializer,
     PaymentSerializer,
     ReservationSerializer,
+    ReservationTicketSerializer,
 )
 from bookings.services import (
     ReservationConflictError,
     ReservationPermissionError,
     ReservationValidationError,
+    cancel_reservation,
     create_hold,
+    get_reservation_ticket,
+    list_reservations,
     pay_reservation,
 )
 
@@ -75,3 +79,49 @@ class PayReservationView(APIView):
             response_serializer.data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class MyReservationsView(APIView):
+    permission_classes: list[type[BasePermission]] = [IsResident]
+
+    def get(self, request: Request) -> Response:
+        reservations = list_reservations(request.user)
+        response_serializer = ReservationSerializer(reservations, many=True)
+        return Response(response_serializer.data)
+
+
+class ReservationTicketView(APIView):
+    permission_classes: list[type[BasePermission]] = [IsResident]
+
+    def get(self, request: Request, pk: int) -> Response:
+        reservation = get_object_or_404(Reservation, pk=pk)
+        try:
+            access_code = get_reservation_ticket(reservation, request.user)
+        except ReservationPermissionError as error:
+            return Response(
+                {"detail": str(error)},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        except ReservationConflictError as error:
+            return Response(
+                {"detail": str(error)},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        response_serializer = ReservationTicketSerializer(access_code)
+        return Response(response_serializer.data)
+
+
+class CancelReservationView(APIView):
+    permission_classes: list[type[BasePermission]] = [IsResident]
+
+    def delete(self, request: Request, pk: int) -> Response:
+        reservation = get_object_or_404(Reservation, pk=pk)
+        try:
+            cancel_reservation(reservation, request.user)
+        except ReservationPermissionError as error:
+            return Response(
+                {"detail": str(error)},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)

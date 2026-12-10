@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from access.models import AccessCode
@@ -54,6 +55,69 @@ class ReservationNotPendingError(ReservationConflictError):
 
 class ReservationExpiredError(ReservationConflictError):
     pass
+
+
+class ReservationNotPaidError(ReservationConflictError):
+    pass
+
+
+class ReservationTicketUnavailableError(ReservationConflictError):
+    pass
+
+
+def list_reservations(user: User) -> QuerySet[Reservation]:
+    return (
+        Reservation.objects.filter(user=user)
+        .select_related("facility")
+        .order_by("-created_at")
+    )
+
+
+def get_reservation_ticket(
+    reservation: Reservation,
+    user: User,
+) -> AccessCode:
+    with transaction.atomic():
+        locked_reservation = (
+            Reservation.objects.select_for_update()
+            .select_related("facility")
+            .get(pk=reservation.pk)
+        )
+        if locked_reservation.user_id != user.pk:
+            raise ReservationPermissionError(
+                "You cannot view another user's reservation ticket."
+            )
+        if locked_reservation.status != Reservation.Status.PAID:
+            raise ReservationNotPaidError(
+                "Tickets are available only for paid reservations."
+            )
+        try:
+            return AccessCode.objects.select_related("reservation__facility").get(
+                reservation=locked_reservation
+            )
+        except AccessCode.DoesNotExist as error:
+            raise ReservationTicketUnavailableError(
+                "The reservation ticket is unavailable."
+            ) from error
+
+
+def cancel_reservation(reservation: Reservation, user: User) -> Reservation:
+    with transaction.atomic():
+        locked_reservation = Reservation.objects.select_for_update().get(
+            pk=reservation.pk
+        )
+        if locked_reservation.user_id != user.pk:
+            raise ReservationPermissionError(
+                "You cannot cancel another user's reservation."
+            )
+
+        locked_reservation.status = Reservation.Status.CANCELLED
+        locked_reservation.save(update_fields=["status"])
+        AccessCode.objects.filter(reservation=locked_reservation).exclude(
+            status=AccessCode.Status.REVOKED
+        ).update(status=AccessCode.Status.REVOKED)
+
+    return locked_reservation
 
 
 def create_hold(
