@@ -17,12 +17,60 @@ CLOSING_TIME = time(22, 0)
 SLOT_DURATION = timedelta(hours=1)
 
 AvailabilityState = Literal["free", "booked", "pending", "school", "closed"]
+CurrentFacilityStatus = Literal["free", "booked", "school", "closed"]
 
 
 class AvailabilitySlot(TypedDict):
     start: datetime
     end: datetime
     state: AvailabilityState
+
+
+def get_current_status(facility: Facility) -> CurrentFacilityStatus:
+    now = django_timezone.now()
+    local_now = now.astimezone(LOCAL_TIMEZONE)
+    if local_now.time() < OPENING_TIME or local_now.time() >= CLOSING_TIME:
+        return "closed"
+
+    closed_dates = getattr(facility, "_current_status_closed_dates", None)
+    if closed_dates is None:
+        is_closed = ClosedDate.objects.filter(
+            facility=facility,
+            date=local_now.date(),
+        ).exists()
+    else:
+        is_closed = bool(closed_dates)
+    if is_closed:
+        return "closed"
+
+    school_blocks = getattr(facility, "_current_status_school_blocks", None)
+    if school_blocks is None:
+        school_blocks = SchoolBlock.objects.filter(
+            facility=facility,
+            weekday=local_now.weekday(),
+        ).values_list("start_time", "end_time")
+    if any(
+        start_time <= local_now.time() < end_time
+        for start_time, end_time in school_blocks
+    ):
+        return "school"
+
+    reservations = getattr(facility, "_current_status_reservations", None)
+    if reservations is None:
+        reservations = Reservation.objects.filter(
+            facility=facility,
+            start__lte=now,
+            end__gt=now,
+        ).filter(
+            Q(status=Reservation.Status.PAID)
+            | Q(status=Reservation.Status.PENDING, expires_at__gt=now)
+        )
+        if reservations.exists():
+            return "booked"
+    elif reservations:
+        return "booked"
+
+    return "free"
 
 
 def get_availability(facility: Facility, date: Date) -> list[AvailabilitySlot]:
