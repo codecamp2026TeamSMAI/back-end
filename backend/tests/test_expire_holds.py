@@ -47,10 +47,16 @@ def hold_reservations(db: None) -> tuple[Reservation, Reservation]:
     )
     AccessCode.objects.create(
         reservation=stale,
+        code="STALEABC",
+        valid_from=stale.start - timedelta(minutes=10),
+        valid_until=stale.end,
         status=AccessCode.Status.ACTIVE,
     )
     AccessCode.objects.create(
         reservation=fresh,
+        code="FRESHABC",
+        valid_from=fresh.start - timedelta(minutes=10),
+        valid_until=fresh.end,
         status=AccessCode.Status.ACTIVE,
     )
     return stale, fresh
