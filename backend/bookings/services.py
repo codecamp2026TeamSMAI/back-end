@@ -7,6 +7,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from access.models import AccessCode
 from accounts.models import User
 from bookings.models import Reservation
 from facilities.models import ClosedDate, Facility, SchoolBlock
@@ -114,6 +115,29 @@ def create_hold(
         raise
 
     return reservation
+
+
+def expire_stale_holds() -> int:
+    now = timezone.now()
+    with transaction.atomic():
+        stale_ids = list(
+            Reservation.objects.select_for_update()
+            .filter(
+                status=Reservation.Status.PENDING,
+                expires_at__lt=now,
+            )
+            .values_list("id", flat=True)
+        )
+        expired_count = Reservation.objects.filter(
+            id__in=stale_ids,
+            status=Reservation.Status.PENDING,
+            expires_at__lt=now,
+        ).update(status=Reservation.Status.EXPIRED)
+        AccessCode.objects.filter(reservation_id__in=stale_ids).exclude(
+            status=AccessCode.Status.REVOKED
+        ).update(status=AccessCode.Status.REVOKED)
+
+    return expired_count
 
 
 def _is_whole_hour(value: datetime) -> bool:
