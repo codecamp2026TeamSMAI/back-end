@@ -1,0 +1,179 @@
+# PROJECT CONTEXT: "Sport po dzwonku" (working title)
+
+> Shared context for every AI agent and teammate working on this repo.
+> Read this fully before writing code. If something here conflicts with your task, ask the human instead of guessing.
+> Items marked **[TBD]** are undecided. Do not invent an answer, ask or use the stated default.
+
+---
+
+## 1. What we are building
+
+A hackathon project (Techni Schools x MOSiR Lublin, **10-11.12.2026**, Lublin) that lets **MOSiR** (city sports operator) rent out **school sports facilities after lessons**.
+
+- The **school** owns the facility and defines the hours reserved for students plus restrictions.
+- **MOSiR** operates it outside those hours: prices, bookings, payments, access.
+- A **resident** sees free slots, books, pays (mock), and enters with a **QR code or generated code**. No caretaker (woźny) is involved.
+
+Pilot scope in the real challenge: 5 facilities (1 school pool, 2 Orliki e.g. ul. Husarska, 2 school gyms). Pilot goal: +50% afternoon usage without harming the school's own use.
+
+We build a **working fragment** of such a system in two days. Hardware (locks, padlocks, turnstiles) is **simulated in software**. Payments are **mocked**.
+
+## 2. Hard deadlines
+
+| When | What |
+|---|---|
+| **11.12, 10:00** | Repo link submitted. Must contain working app, README with run instructions, seed/test data |
+| 11.12, 10:00-11:30 | Automatic code analysis (supports the jury) |
+| **11.12, from 11:30** | Speech + demo + jury questions |
+
+Rule from the organisers: **one flow working end to end beats six unfinished screens.** When in doubt, cut scope, never leave things half done.
+
+## 3. Stack (decided)
+
+| Layer | Choice |
+|---|---|
+| Backend | **Django** + Django REST Framework (DRF) + **PostgreSQL** |
+| Frontend | **Next.js** + **PWA** (installable, mobile-first) |
+| Hosting | **Vercel** (frontend), **Render** (backend + Postgres) |
+| Hardware | Software simulator exposed via API |
+| Payments | Mock provider (fake pay page / button) |
+
+Defaults I assume unless the team says otherwise **[TBD, confirm]**: JWT auth (or Django sessions), TypeScript on the frontend, Leaflet + OpenStreetMap for the map, `qrcode` lib in the backend or `qrcode.react` in the frontend.
+
+Note: Render's free tier sleeps. Wake the backend before the demo.
+
+## 4. Roles
+
+| Role | Needs |
+|---|---|
+| **Resident** | Log in, see facilities on a map, view facility details and free slots, book, pay, get QR/code ticket on phone |
+| **School admin** | Set hours reserved for students, choose restriction options in a form, mark closed dates (e.g. open day) |
+| **MOSiR admin** | See all facilities/schools, manage prices and reservations, see access log and alerts |
+| **Lock simulator** (system actor, not a person) | Receives a code, answers `open` or `deny` |
+
+**Dropped:** the "woźna with scanner" idea from the whiteboard. The challenge is explicitly "bez woźnego". A QR/code is validated by the lock simulator, not by a human.
+
+## 5. MVP scope
+
+### Must have (priority order)
+1. **Auth:** login, role-based access (resident / school admin / MOSiR admin).
+2. **Facilities:** list + map + facility detail (info, free slots, current status).
+3. **Two-layer calendar:** school-reserved blocks vs. MOSiR-bookable time. System **rejects collisions**.
+4. **Reservation + mock payment** with a **15-minute hold**.
+5. **Access code:** generated on paid booking, shown as QR + text, valid only in the booked window.
+6. **Lock simulator:** endpoint/screen that checks a code and opens or denies.
+7. **School panel:** reserved hours + restriction form.
+8. **MOSiR panel:** facilities, reservations, access log.
+9. **Seed data + README.**
+
+### Should have (cheap, high value for grading)
+- Access log of every open attempt (success and failure).
+- Alert to the operator after **5 wrong code attempts** (scenario S6).
+- Check-in: resident confirms facility state, optional photo of damage, saved to facility history (S5).
+- School changes plan, affected slots disappear, collisions flagged (S3).
+
+### Out of scope (say so in the speech, do not build)
+Real payments, real hardware, invoices, recurring club codes, dispatcher dashboard (light, doorphone), municipal monthly report, minors flow, cash payers. Present these as "next step".
+
+## 6. Demo scenarios (what the jury sees)
+
+**S1 and S2 are the minimum and must work flawlessly.**
+
+- **S1 Hour on the Orlik:** resident picks slot, reserves, pays (mock), gets code, simulator opens the gate during the booked time.
+- **S2 Abandoned payment:** no payment within 15 min, so the slot returns to the pool and the code stops working.
+- S3 School changes plan (open day Saturday: slots vanish, collisions listed).
+- S5 Check-in with photo. S6 Someone guesses the code (5 failures, alert + log).
+
+For the demo, make the hold duration configurable (env var) so S2 can be shown in seconds.
+
+## 7. Domain model (proposal, adjust in code review)
+
+- `School` (name, address)
+- `Facility` (school, name, type: `pool|orlik|gym`, address, lat, lng, price_per_hour, status)
+- `SchoolBlock` (facility, weekday, start_time, end_time): recurring hours reserved for the school
+- `ClosedDate` (facility, date, reason, source: `school|mosir`): exceptions like open day, holiday
+- `SchoolRestriction` (school/facility, key, value): options chosen in the school form, e.g. max group size, min age **[TBD list]**
+- `Reservation` (user, facility, start, end, status: `pending|paid|expired|cancelled`, expires_at, price)
+- `Payment` (reservation, status, provider=`mock`, amount, created_at)
+- `AccessCode` (reservation, code, valid_from, valid_until, status: `active|revoked|expired`)
+- `AccessEvent` (facility, code_entered, result: `granted|denied`, reason, timestamp): the log
+- `Alert` (facility, type: `wrong_attempts|...`, created_at, resolved)
+- `CheckIn` (reservation, facility, condition, note, photo, created_at): should-have
+
+## 8. Business rules and implementation notes
+
+1. **Collisions.** A booking may not overlap a `SchoolBlock`, a `ClosedDate`, or another active reservation on the same facility.
+2. **Double booking is the main bottleneck the jury will ask about.** Prevent it at the DB level: PostgreSQL `ExclusionConstraint` on a time range per facility (`django.contrib.postgres`, `btree_gist`) for active reservations, plus `transaction.atomic()` and a clean 409 response to the loser. Do not rely on check-then-insert in Python.
+3. **15-minute hold.** `pending` reservation blocks the slot until `expires_at = created_at + HOLD_MINUTES`. Expiry is enforced **on every read/availability query** (treat `pending` with `expires_at < now` as free) **and** by a periodic cleanup (management command run by Render cron or a lightweight loop). Expired reservation: slot freed, code revoked.
+4. **Codes.** Generated only after payment succeeds. Random, non-guessable (use `secrets`), not sequential. Valid from `start` minus small grace (e.g. 5-10 min, configurable) to `end`. Revoked when reservation is cancelled or expired. QR encodes the same code as the text version.
+5. **Lock simulator.** `POST /api/locks/{facility_id}/open/ {code}` returns `granted` or `denied` with a reason, always writes an `AccessEvent`. After **5 failed attempts** on a facility within a time window, create an `Alert`. Add basic rate limiting.
+6. **Time.** Store UTC, display `Europe/Warsaw`. Be careful with DST in recurring blocks.
+7. **Facility status** shown in UI: `free`, `booked`, `school hours`, `closed`. Computed from calendar and updated by polling (every few seconds) or SSE. No need for websockets.
+8. **Failure story (be ready to explain):** lock offline or dead battery means a service/backup code issued by MOSiR **[TBD, describe only unless time allows]**. Scale question "5 facilities vs 40": indexes on `(facility, start, end)`, availability computed per facility and day, no N+1 queries.
+9. **Security basics:** hashed passwords, role checks on every endpoint (school admins only see their school), no secrets in repo, `.env.example` provided, CORS limited to the Vercel domain.
+
+## 9. API shape (sketch, keep REST and consistent)
+
+```
+POST   /api/auth/login
+GET    /api/facilities                      list (+ coordinates for map)
+GET    /api/facilities/{id}                 details + current status
+GET    /api/facilities/{id}/availability?date=YYYY-MM-DD
+POST   /api/reservations                    creates pending hold (409 on conflict)
+POST   /api/reservations/{id}/pay           mock payment -> paid + code
+GET    /api/reservations/mine
+DELETE /api/reservations/{id}
+GET    /api/reservations/{id}/ticket        code + QR payload
+POST   /api/locks/{facility_id}/open        simulator
+GET    /api/school/blocks | POST | PUT      school hours (school admin)
+GET    /api/school/restrictions | PUT       restriction form
+GET    /api/operator/reservations | access-events | alerts
+POST   /api/checkins                        should-have
+```
+
+## 10. Frontend (Next.js PWA)
+
+Screens: Login, Map + list of facilities, Facility detail (slots), Booking + mock payment, Ticket (large QR + text code + countdown), School panel (hours + restrictions form), MOSiR panel (reservations, log, alerts), Lock simulator screen (enter/scan code, shows open/deny).
+
+Requirements: mobile-first, installable (manifest + service worker), booking understandable **without instructions** (UX is graded), clear loading/error states, Polish UI copy **[TBD: PL only or PL/EN]**.
+
+## 11. Seed data (required by the organisers)
+
+`python manage.py seed` (or fixtures) must create:
+- 3 schools hosting **5 facilities**: 1 pool, 2 Orliki (one on ul. Husarska), 2 gyms, with realistic Lublin coordinates
+- School schedules (weekday blocks) per facility
+- Test users: 1 MOSiR admin, 1 school admin per school, several residents
+- Sample reservations in different states (paid, pending, expired) and active codes
+- Credentials listed in README
+
+## 12. Repo conventions
+
+- Monorepo: `/backend` (Django), `/frontend` (Next.js), `README.md`, `.env.example`, `docker-compose.yml` optional.
+- README must contain: what it is, how to run locally in under 5 minutes, seed command, test accounts, architecture overview, design decisions, what we skipped and why.
+- Small commits, one feature per branch, short PRs. Do not commit directly to `main` after the first scaffold.
+- Backend: tests for booking logic (collision, hold expiry, code validity, double-booking race). This is the part the jury will read.
+- Keep code readable: clear names, no dead code, typed/linted (ruff/black, eslint/prettier).
+- Handle errors with proper status codes and messages, not stack traces.
+
+## 13. Rules for AI agents
+
+- Code is graded **and** you must be able to explain it. Jury asks what AI generated, how it was verified, where AI was wrong.
+- **Keep a running note** of: what the agent generated, what you verified, and any bug or hallucination you caught. Put it in `docs/ai-notes.md`. Do it as you go, not at the end.
+- Do not add dependencies, services or features outside this document without asking.
+- Do not touch another teammate's module without telling them. Respect the split in section 14.
+- Prefer the simplest thing that makes S1 and S2 work end to end.
+- If an instruction here is ambiguous or marked TBD, ask.
+
+## 14. Task split
+
+**[TBD: to be filled after the team reviews this document.]** Planned areas: backend core (models, calendar, reservations), backend access (codes, lock simulator, log, alerts), frontend resident flow, frontend admin panels (school + MOSiR), infra/seed/README/deploy.
+
+## 15. Open questions
+
+1. Auth method: JWT or sessions? Registration open to residents, or seeded users only?
+2. Map: real map (Leaflet/OSM) or list with pins? (Fallback: list first.)
+3. Language of the UI: PL only?
+4. Exact school restriction options (shortlist: reserved hours, closed dates, min age, max group size).
+5. Backup code for offline lock: describe only, or build?
+6. Do we build check-in (S5) and the alert (S6), or only mention them?
+7. Who owns deployment (Vercel/Render) and when do we deploy a first version?
