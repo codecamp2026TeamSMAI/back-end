@@ -6,6 +6,7 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from accounts.models import User
 from bookings.models import Reservation
 from facilities.models import ClosedDate, Facility, School, SchoolBlock
 from facilities.services import AvailabilitySlot, get_availability
@@ -27,6 +28,14 @@ def facility(db: None) -> Facility:
         lat=Decimal("52.229700"),
         lng=Decimal("21.012200"),
         price_per_hour=Decimal("80.00"),
+    )
+
+
+@pytest.fixture
+def reservation_user(db: None) -> User:
+    return User.objects.create_user(
+        username="resident",
+        password="secure-password",
     )
 
 
@@ -95,13 +104,16 @@ def test_closed_date_marks_all_slots_closed(
 
 def test_paid_reservation_marks_overlapping_slots_booked(
     facility: Facility,
+    reservation_user: User,
     fixed_now: datetime,
 ) -> None:
     Reservation.objects.create(
+        user=reservation_user,
         facility=facility,
-        starts_at=_local_datetime(TARGET_DATE, 9, 30),
-        ends_at=_local_datetime(TARGET_DATE, 10, 30),
+        start=_local_datetime(TARGET_DATE, 9, 30),
+        end=_local_datetime(TARGET_DATE, 10, 30),
         status=Reservation.Status.PAID,
+        price=Decimal("80.00"),
     )
 
     slots = get_availability(facility, TARGET_DATE)
@@ -113,14 +125,17 @@ def test_paid_reservation_marks_overlapping_slots_booked(
 
 def test_unexpired_pending_reservation_marks_overlapping_slots_pending(
     facility: Facility,
+    reservation_user: User,
     fixed_now: datetime,
 ) -> None:
     Reservation.objects.create(
+        user=reservation_user,
         facility=facility,
-        starts_at=_local_datetime(TARGET_DATE, 9),
-        ends_at=_local_datetime(TARGET_DATE, 10),
+        start=_local_datetime(TARGET_DATE, 9),
+        end=_local_datetime(TARGET_DATE, 10),
         status=Reservation.Status.PENDING,
         expires_at=fixed_now + timedelta(minutes=1),
+        price=Decimal("80.00"),
     )
 
     slots = get_availability(facility, TARGET_DATE)
@@ -130,14 +145,17 @@ def test_unexpired_pending_reservation_marks_overlapping_slots_pending(
 
 def test_expired_pending_reservation_does_not_block_a_slot(
     facility: Facility,
+    reservation_user: User,
     fixed_now: datetime,
 ) -> None:
     Reservation.objects.create(
+        user=reservation_user,
         facility=facility,
-        starts_at=_local_datetime(TARGET_DATE, 9),
-        ends_at=_local_datetime(TARGET_DATE, 10),
+        start=_local_datetime(TARGET_DATE, 9),
+        end=_local_datetime(TARGET_DATE, 10),
         status=Reservation.Status.PENDING,
         expires_at=fixed_now,
+        price=Decimal("80.00"),
     )
 
     slots = get_availability(facility, TARGET_DATE)
@@ -147,6 +165,7 @@ def test_expired_pending_reservation_does_not_block_a_slot(
 
 def test_closed_state_takes_precedence_over_school_and_reservations(
     facility: Facility,
+    reservation_user: User,
     fixed_now: datetime,
 ) -> None:
     SchoolBlock.objects.create(
@@ -162,10 +181,12 @@ def test_closed_state_takes_precedence_over_school_and_reservations(
         source=ClosedDate.Source.MOSIR,
     )
     Reservation.objects.create(
+        user=reservation_user,
         facility=facility,
-        starts_at=_local_datetime(TARGET_DATE, 9),
-        ends_at=_local_datetime(TARGET_DATE, 10),
+        start=_local_datetime(TARGET_DATE, 9),
+        end=_local_datetime(TARGET_DATE, 10),
         status=Reservation.Status.PAID,
+        price=Decimal("80.00"),
     )
 
     slots = get_availability(facility, TARGET_DATE)

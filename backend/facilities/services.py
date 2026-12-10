@@ -42,14 +42,14 @@ def get_availability(facility: Facility, date: Date) -> list[AvailabilitySlot]:
     reservations = list(
         Reservation.objects.filter(
             facility=facility,
-            starts_at__lt=utc_close,
-            ends_at__gt=utc_open,
+            start__lt=utc_close,
+            end__gt=utc_open,
         )
         .filter(
             Q(status=Reservation.Status.PAID)
             | Q(status=Reservation.Status.PENDING, expires_at__gt=now)
         )
-        .values_list("starts_at", "ends_at", "status")
+        .values_list("start", "end", "status")
     )
 
     slots: list[AvailabilitySlot] = []
