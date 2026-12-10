@@ -1,6 +1,7 @@
 from datetime import date as Date
 from datetime import datetime, time, timedelta
 from datetime import timezone as datetime_timezone
+from decimal import Decimal
 from typing import Literal, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -8,6 +9,7 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone as django_timezone
 
+from access.models import AccessEvent, Alert
 from bookings.models import Reservation
 from facilities.models import (
     ClosedDate,
@@ -143,6 +145,76 @@ def bulk_upsert_school_restrictions(
             .select_related("facility")
             .order_by("key")
         )
+
+
+def get_operator_reservations(
+    facility_id: int | None,
+    status: str | None,
+    date: Date | None,
+) -> QuerySet[Reservation]:
+    reservations = Reservation.objects.select_related("facility", "user").order_by(
+        "-created_at"
+    )
+    if facility_id is not None:
+        reservations = reservations.filter(facility_id=facility_id)
+    if status is not None:
+        reservations = reservations.filter(status=status)
+    if date is not None:
+        local_start = datetime.combine(date, time.min, tzinfo=LOCAL_TIMEZONE)
+        local_end = datetime.combine(
+            date + timedelta(days=1),
+            time.min,
+            tzinfo=LOCAL_TIMEZONE,
+        )
+        reservations = reservations.filter(
+            start__gte=local_start.astimezone(UTC),
+            start__lt=local_end.astimezone(UTC),
+        )
+    return reservations
+
+
+def get_operator_access_events(
+    facility_id: int | None,
+    result: str | None,
+) -> QuerySet[AccessEvent]:
+    events = AccessEvent.objects.select_related("facility").order_by("-timestamp")
+    if facility_id is not None:
+        events = events.filter(facility_id=facility_id)
+    if result is not None:
+        events = events.filter(result=result)
+    return events
+
+
+def get_operator_alerts() -> QuerySet[Alert]:
+    return Alert.objects.select_related("facility").order_by("resolved", "-created_at")
+
+
+def resolve_operator_alert(alert: Alert) -> Alert:
+    with transaction.atomic():
+        locked_alert = (
+            Alert.objects.select_for_update()
+            .select_related("facility")
+            .get(pk=alert.pk)
+        )
+        locked_alert.resolved = True
+        locked_alert.save(update_fields=["resolved"])
+    return locked_alert
+
+
+def patch_operator_facility(
+    facility: Facility,
+    updates: dict[str, Decimal | bool],
+) -> Facility:
+    with transaction.atomic():
+        locked_facility = (
+            Facility.objects.select_for_update()
+            .select_related("school")
+            .get(pk=facility.pk)
+        )
+        for field, value in updates.items():
+            setattr(locked_facility, field, value)
+        locked_facility.save(update_fields=list(updates))
+    return locked_facility
 
 
 def get_current_status(facility: Facility) -> CurrentFacilityStatus:

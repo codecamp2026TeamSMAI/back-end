@@ -1,5 +1,9 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
+from access.models import AccessEvent, Alert
+from bookings.models import Reservation
 from facilities.models import (
     ClosedDate,
     Facility,
@@ -91,3 +95,76 @@ class SchoolRestrictionBulkUpsertSerializer(serializers.Serializer):
         if len(keys) != len(set(keys)):
             raise serializers.ValidationError("Restriction keys must be unique.")
         return restrictions
+
+
+class OperatorReservationFilterSerializer(serializers.Serializer):
+    facility = serializers.IntegerField(min_value=1, required=False)
+    status = serializers.ChoiceField(
+        choices=Reservation.Status.choices,
+        required=False,
+    )
+    date = serializers.DateField(input_formats=["%Y-%m-%d"], required=False)
+
+
+class OperatorAccessEventFilterSerializer(serializers.Serializer):
+    facility = serializers.IntegerField(min_value=1, required=False)
+    result = serializers.ChoiceField(
+        choices=AccessEvent.Result.choices,
+        required=False,
+    )
+
+
+class OperatorReservationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Reservation
+        fields = (
+            "id",
+            "user",
+            "facility",
+            "start",
+            "end",
+            "status",
+            "expires_at",
+            "price",
+            "created_at",
+        )
+
+
+class OperatorAccessEventSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AccessEvent
+        fields = (
+            "id",
+            "facility",
+            "code_entered",
+            "result",
+            "reason",
+            "timestamp",
+            "ip",
+        )
+
+
+class OperatorAlertSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Alert
+        fields = ("id", "facility", "type", "message", "created_at", "resolved")
+
+
+class OperatorFacilityPatchSerializer(serializers.Serializer):
+    price_per_hour = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        min_value=Decimal("0.00"),
+        required=False,
+    )
+    is_active = serializers.BooleanField(required=False)
+
+    def validate(
+        self,
+        attrs: dict[str, Decimal | bool],
+    ) -> dict[str, Decimal | bool]:
+        if not attrs:
+            raise serializers.ValidationError(
+                "At least one facility field must be provided."
+            )
+        return attrs
