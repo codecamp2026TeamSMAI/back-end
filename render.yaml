@@ -1,0 +1,32 @@
+envVarGroups:
+  - name: sport-po-dzwonku-production
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: SEED_ON_START
+        value: "0"
+
+services:
+  - type: web
+    name: sport-po-dzwonku-api
+    runtime: docker
+    rootDir: backend
+    region: frankfurt
+    healthCheckPath: /api/health/
+    envVars:
+      - fromGroup: sport-po-dzwonku-production
+
+  - type: worker
+    name: sport-po-dzwonku-hold-expirer
+    runtime: docker
+    rootDir: backend
+    region: frankfurt
+    dockerCommand: python manage.py expire_holds --loop 30
+    envVars:
+      - fromGroup: sport-po-dzwonku-production

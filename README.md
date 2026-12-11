@@ -110,32 +110,29 @@ admin's school. Operator endpoints require a MOSiR admin. Reservation and access
 event lists are paginated; lock opening is limited to 30 requests per minute
 per IP.
 
-## Deployment
+## Deployment on Render
 
-The production image is built from `backend/Dockerfile` with the backend
-directory as its build context:
+The root `render.yaml` defines a Docker web service and a background worker
+for expiring reservation holds. In the Render Dashboard:
+
+1. Create a Render PostgreSQL database in the **Frankfurt** region. Copy its
+   **internal** database URL into the `DATABASE_URL` environment-group prompt.
+2. Set `CORS_ALLOWED_ORIGINS` to the exact origin(s) of the deployed frontend.
+3. Apply the Blueprint. It generates `SECRET_KEY`; the web service runs
+   migrations, collects static files, and starts Gunicorn. Render's external
+   hostname is added to Django's allowed hosts automatically. If you use a
+   custom domain, add it to `ALLOWED_HOSTS` in the web service environment.
+
+The background worker uses the same image and database and expires stale
+reservation holds every 30 seconds. Keep `SEED_ON_START=0` for production;
+enabling it resets demo passwords and adds demo data. The worker is a separate
+Render service and may incur additional charges.
+
+To build the image locally, run from the repository root:
 
 ```powershell
 docker build -f backend/Dockerfile -t sport-po-dzwonku-backend backend
 ```
-
-For Render, create a Docker web service with `backend` as the root directory.
-Set `DATABASE_URL`, `SECRET_KEY`, `ALLOWED_HOSTS`, and
-`CORS_ALLOWED_ORIGINS` in the service environment. The startup script runs
-migrations, optionally runs `seed` when `SEED_ON_START=1`, collects static
-files, and starts Gunicorn. Keep `SEED_ON_START=0` for production.
-
-Run hold expiration continuously in a separate Render Background Worker using
-the same repository and environment:
-
-```text
-Build command: pip install -r requirements.txt
-Start command: python manage.py expire_holds --loop 30
-Root directory: backend
-```
-
-The worker needs the same `DATABASE_URL`. This command expires stale pending
-holds and revokes their access codes every 30 seconds.
 
 ## Design decisions
 
